@@ -8,9 +8,34 @@ import { loginLabel, type LoginPlace } from "../shared/logins.ts";
 import { vaultNameKey } from "../shared/vault.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { replyHabitsPrompt } from "./reply-habits.ts";
+import {
+  applyPromptBudget,
+  compilePromptRecords,
+  promptManifest,
+  type PromptManifest,
+  type PromptPriority,
+  type PromptShedClass,
+} from "./prompt-compiler.ts";
 
-export type PromptPart = { id: string; label: string; text: string };
+export type PromptPart = {
+  id: string;
+  label: string;
+  text: string;
+  version?: number;
+  source?: string;
+  scope?: string[];
+  priority?: PromptPriority;
+  active?: boolean;
+  expiresAt?: string;
+  shedClass?: PromptShedClass;
+};
 export type PromptSection = PromptPart & { bytes: number };
+export type PromptCompilerShadow = {
+  identical: boolean;
+  legacyBytes: number;
+  compiledBytes?: number;
+  error?: string;
+};
 
 /** `person`: on a Team Cloud, the name of the member whose conversation this is (a team has no one "user"). */
 export function userProfileSystemPrompt(profile?: { aboutMe?: string; person?: string }): string {
@@ -95,12 +120,21 @@ export function buildSystemPrompt(
   parts: PromptPart[],
   agents?: { env?: Record<string, string | undefined> },
   /** `pagesOff`: the person turned off this bot's Pages and apps tools, so it has no publish_page. */
-  opts?: { replyStyle?: ReplyStyle; rules?: string; pagesOff?: boolean },
-): { text: string; sections: PromptSection[]; stable: string; volatile: string; roster: string } {
+  opts?: { replyStyle?: ReplyStyle; rules?: string; pagesOff?: boolean; compiler?: boolean; promptBudgetBytes?: number },
+): {
+  text: string;
+  sections: PromptSection[];
+  stable: string;
+  volatile: string;
+  roster: string;
+  manifest: PromptManifest;
+  omitted: PromptSection[];
+  compilerShadow: PromptCompilerShadow;
+} {
   const ordered: PromptPart[] = [
-    { id: "persona", label: "Identity", text: persona },
-    { id: "every-bot-rules", label: "Rules for every bot", text: everyBotRulesPrompt(opts?.rules) },
-    { id: "soul", label: "Standing instructions (SOUL.md)", text: soulSystemPrompt(soul) },
+    { id: "persona", label: "Identity", text: persona, priority: "protected" },
+    { id: "every-bot-rules", label: "Rules for every bot", text: everyBotRulesPrompt(opts?.rules), priority: "protected" },
+    { id: "soul", label: "Standing instructions (SOUL.md)", text: soulSystemPrompt(soul), priority: "protected" },
     // Right after the soul: on a direct turn, ahead of every section that names a tool.
     { id: "tool-bridge", label: "Tool search", text: agentsToolBridged(agents) ? AGENTS_TOOL_BRIDGE_PROMPT : "" },
     { id: "reply-style", label: "Reply style", text: replyStylePrompt(opts?.replyStyle) },
@@ -108,13 +142,63 @@ export function buildSystemPrompt(
     // Only a turn with the agents tools, Pages and apps on, has publish_page.
     { id: "reply-habits", label: "How to reply", text: replyHabitsPrompt(Boolean(agents) && opts?.pagesOff !== true) },
   ];
-  const sections = ordered
-    .filter((part) => part.text.length > 0)
-    .map((part) => ({ ...part, bytes: Buffer.byteLength(part.text, "utf8") }));
+  const records = ordered.map((part) => ({
+    id: part.id,
+    label: part.label,
+    text: part.text,
+    version: part.version ?? 1,
+    source: part.source ?? "system-prompt",
+    scope: part.scope ?? [part.id],
+    priority: part.priority ?? "required",
+    active: (part.active ?? true) && part.text.length > 0,
+    expiresAt: part.expiresAt,
+    shedClass: part.shedClass,
+  }));
+  const legacy = records
+    .filter(({ active }) => active)
+    .map((record, manifestIndex) => ({
+      ...record,
+      scope: [...record.scope],
+      manifestIndex,
+      bytes: Buffer.byteLength(record.text, "utf8"),
+    }));
+  let canonical: typeof legacy | undefined;
+  let compilerError: string | undefined;
+  try {
+    canonical = compilePromptRecords(records);
+  } catch (error) {
+    compilerError = error instanceof Error ? error.message : String(error);
+  }
+  const compilerOn = opts?.compiler === true || opts?.promptBudgetBytes !== undefined;
+  if (compilerOn && !canonical) throw new Error(compilerError);
+  const compiled = compilerOn ? canonical! : legacy;
+  const budgeted = opts?.promptBudgetBytes === undefined
+    ? { records: compiled, omitted: [] }
+    : applyPromptBudget(compiled, opts.promptBudgetBytes);
+  const toSection = ({ id, label, text, bytes }: typeof compiled[number]): PromptSection => ({ id, label, text, bytes });
+  const sections = budgeted.records.map(toSection);
+  const omitted = budgeted.omitted.map(toSection);
+  const legacyText = legacy.map(({ text }) => text).join("");
+  const canonicalText = canonical?.map(({ text }) => text).join("");
   const halves = (volatile: boolean) =>
     sections.filter((section) => VOLATILE_SECTIONS.has(section.id) === volatile).map((section) => section.text).join("");
   const roster = sections.find((section) => section.id === ROSTER_SECTION)?.text ?? "";
-  return { text: sections.map((section) => section.text).join(""), sections, stable: halves(false), volatile: halves(true), roster };
+  return {
+    text: sections.map((section) => section.text).join(""),
+    sections,
+    stable: halves(false),
+    volatile: halves(true),
+    roster,
+    manifest: promptManifest(sections, VOLATILE_SECTIONS),
+    omitted,
+    compilerShadow: compilerError === undefined
+      ? {
+        identical: canonicalText === legacyText,
+        legacyBytes: Buffer.byteLength(legacyText, "utf8"),
+        compiledBytes: Buffer.byteLength(canonicalText!, "utf8"),
+      }
+      : { identical: false, legacyBytes: Buffer.byteLength(legacyText, "utf8"), error: compilerError },
+  };
 }
 
 // "box" is Boat's persisted kind literal.

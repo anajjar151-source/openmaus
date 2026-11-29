@@ -36,6 +36,7 @@ import {
   heavyPrompt,
   HEAVY_PROMPT_BYTES,
   type ComputerPromptKind,
+  type PromptPart,
   type PromptSection,
 } from "./system-prompt.ts";
 import { loginPlace } from "../shared/logins.ts";
@@ -88,6 +89,75 @@ describe("computerPrompt", () => {
 });
 
 describe("buildSystemPrompt", () => {
+  it("reports a deterministic shadow manifest without changing prompt bytes", () => {
+    const built = buildSystemPrompt("You are Kiwi.", "", [{ id: "memory", label: "Memory", text: " Memory." }]);
+    expect(built.manifest.bytes).toBe(Buffer.byteLength(built.text, "utf8"));
+    expect(built.manifest.stableBytes).toBe(Buffer.byteLength(built.stable, "utf8"));
+    expect(built.manifest.volatileBytes).toBe(Buffer.byteLength(built.volatile, "utf8"));
+    expect(built.manifest.entries.map(({ id, partition }) => [id, partition])).toEqual([
+      ["persona", "stable"],
+      ["memory", "volatile"],
+      ["reply-habits", "stable"],
+    ]);
+  });
+
+  it("rejects duplicate canonical section identities", () => {
+    expect(() => buildSystemPrompt("You are Kiwi.", "", [
+      { id: "memory", label: "First", text: " First." },
+      { id: "memory", label: "Second", text: " Second." },
+    ], undefined, { compiler: true })).toThrow("Duplicate active prompt record: memory@1");
+  });
+
+  it("keeps the legacy builder as the default rollback path", () => {
+    const built = buildSystemPrompt("Identity", "", [
+      { id: "memory", label: "First", text: " First." },
+      { id: "memory", label: "Second", text: " Second." },
+    ]);
+    expect(built.sections.filter(({ id }) => id === "memory")).toHaveLength(2);
+    expect(built.text).toContain(" First. Second.");
+    expect(built.compilerShadow).toEqual({
+      identical: false,
+      legacyBytes: Buffer.byteLength(built.text, "utf8"),
+      error: "Duplicate active prompt record: memory@1",
+    });
+  });
+
+  it("reports a byte-identical canonical shadow for ordinary prompts", () => {
+    const built = buildSystemPrompt("Identity", "", [{ id: "memory", label: "Memory", text: " Memory." }]);
+    expect(built.compilerShadow).toEqual({
+      identical: true,
+      legacyBytes: Buffer.byteLength(built.text, "utf8"),
+      compiledBytes: Buffer.byteLength(built.text, "utf8"),
+    });
+  });
+
+  it("renders only the highest active canonical version", () => {
+    const built = buildSystemPrompt("Identity", "", [
+      { id: "memory", label: "Old", text: " Old memory.", version: 1, source: "defaults" },
+      { id: "memory", label: "Current", text: " Current memory.", version: 2, source: "MEMORY.md" },
+      { id: "memory", label: "Draft", text: " Draft memory.", version: 3, active: false },
+    ], undefined, { compiler: true });
+    expect(built.text).toContain(" Current memory.");
+    expect(built.text).not.toContain(" Old memory.");
+    expect(built.text).not.toContain(" Draft memory.");
+    expect(built.sections.find(({ id }) => id === "memory")?.label).toBe("Current");
+  });
+
+  it("enforces an explicit byte budget without shedding protected content", () => {
+    const parts: PromptPart[] = [
+      { id: "memory", label: "Memory", text: " Optional memory.", priority: "optional", shedClass: "stale-history" },
+    ];
+    const baseline = buildSystemPrompt("Identity", "", parts);
+    const optionalBytes = Buffer.byteLength(parts[0]!.text, "utf8");
+    const built = buildSystemPrompt("Identity", "", parts, undefined, {
+      promptBudgetBytes: baseline.manifest.bytes - optionalBytes,
+    });
+    expect(built.text).not.toContain("Optional memory");
+    expect(built.omitted.map(({ id }) => id)).toEqual(["memory"]);
+    expect(built.sections.map(({ text }) => text).join("")).toBe(built.text);
+    expect(built.manifest.bytes).toBe(Buffer.byteLength(built.text, "utf8"));
+  });
+
   it("keeps shared context stable and omits an empty user profile", () => {
     for (const profile of [undefined, {}, { aboutMe: " \n" }]) {
       expect(userProfileSystemPrompt(profile)).toBe("");
