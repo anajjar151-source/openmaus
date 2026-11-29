@@ -13,8 +13,8 @@ import { UNGATED_MCP_OUTPUT_TOKENS } from "../mcp-gate-config.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
 import { BACKGROUND_CALL_TIMEOUT_MS, BACKGROUND_SETTINGS, backgroundCallArgs } from "./claude-background.ts";
 import { claudeHookSettings } from "./claude-hooks.ts";
+import { autoCompactWindow } from "./claude-autocompact.ts";
 import {
-  autoCompactWindow,
   brokerSocketCandidates,
   ClaudeDriver,
   createPermissionBroker,
@@ -1855,6 +1855,18 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(autoCompactWindow({}, null)).toBe("200000");
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "300000" }, "claude-opus-5-5[1m]")).toBe("300000");
     expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "off" }, "claude-opus-5-5[1m]")).toBe(null);
+  });
+
+  it("uses the Settings compaction window when the engine sets none, capped at the model's context window", () => {
+    expect(autoCompactWindow({}, "claude-opus-5-5[1m]", null)).toBe("1000000");
+    expect(autoCompactWindow({}, "claude-sonnet-4-6", undefined)).toBe("200000");
+    expect(autoCompactWindow({}, "claude-opus-5-5[1m]", 300_000)).toBe("300000");
+    expect(autoCompactWindow({}, null, 300_000)).toBe("300000");
+    expect(autoCompactWindow({}, "claude-sonnet-4-6", 300_000)).toBe("200000");
+    expect(autoCompactWindow({}, "claude-sonnet-4-6", 150_000)).toBe("150000");
+    expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "400000" }, "claude-opus-5-5[1m]", 300_000)).toBe("400000");
+    expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "off" }, "claude-opus-5-5[1m]", 300_000)).toBe(null);
+    expect(autoCompactWindow({ OMB_CLAUDE_AUTOCOMPACT: "nonsense" }, "claude-opus-5-5[1m]", 300_000)).toBe("300000");
   });
 
   it("passes no compaction window when it is turned off", async () => {
