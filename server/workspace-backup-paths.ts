@@ -115,3 +115,11 @@ export function restorePaths(source: string, destination: string) {
     leftBehind: (): WorkspaceLeftBehind | null => left.size || bots.size ? { bots: bots.size, paths: [...left.values()] } : null,
   };
 }
+
+/** A top-level `checkpoints/` entry inside an archive. Checkpoints stopped being backed up in the version that added
+ * them to EXCLUDED, but archives and recovery journals written before that change still record them: they must stay
+ * readable, only skipped when restoring (they can be taken again, and a destination `checkpoints` stays in place). */
+export function archiveCheckpointsEntry(path: string): boolean {
+  const folded = path.toLowerCase();
+  return folded === "checkpoints" || folded.startsWith("checkpoints/");
+}
