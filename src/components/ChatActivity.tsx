@@ -59,7 +59,7 @@ export function ChatActivityControls({ activity, botId, style }: { activity: Cha
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((was) => !was)}
-        className="ui-pill shrink-0"
+        className="ui-pill shrink-0 whitespace-nowrap"
       ><List size={14} aria-hidden="true" />{t("chat.automation.activity")}</button>
       {open && (
         <section className="chat-run-log-actions flex min-w-0 flex-wrap items-center gap-1.5">

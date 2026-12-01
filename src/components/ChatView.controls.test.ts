@@ -19,7 +19,7 @@ vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
     state: { ...original.initialState, config: fixture.showToolCalls ? { features: { showToolCalls: true } } : null,
-      instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test" } as InstanceInfo] },
+      instances: [{ instanceId: "test", driverKind: "codex", displayName: "Test", snapshot: { state: "available" } } as InstanceInfo] },
     dispatch: fixture.dispatch,
   }) };
 });
@@ -298,6 +298,20 @@ describe("header name", () => {
     expect(row.split(" ")).toEqual(expect.arrayContaining(["grid", "grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]", "gap-x-6"]));
     expect(markup).toMatch(/data-chathead-identity="true" class="[^"]*min-w-0[^"]*col-start-2 justify-center-safe/);
     expect(markup).toMatch(/data-chathead-controls="true" class="[^"]*shrink-0[^"]*col-start-3 justify-self-end/);
+  });
+
+  it("keeps a long chat activity label, bot role and context controls in their own columns", () => {
+    const title = "A long role describing the work this bot does across team conversations";
+    const tasks = bot.tasks!.map((task) => ({ ...task, usage: {
+      input: 165_000, output: 5, costUsd: null, turns: 1, context: { tokens: 165_000, window: 200_000 },
+    } }));
+    const markup = renderToStaticMarkup(createElement(ChatView, { bot: { ...bot, title, tasks, busy: false } }));
+    const controls = markup.slice(markup.indexOf("data-chathead-controls"), markup.indexOf('role="log"'));
+    expect(markup).toMatch(new RegExp(`<span title="${title}" class="[^"]*truncate`));
+    expect(controls).toContain('data-testid="context-warning"');
+    expect(controls).toContain(">Compact now</button>");
+    const activity = markup.match(/<section aria-label="Chat activity"[^>]*><button[^>]*class="([^"]*)"/)?.[1] ?? "";
+    expect(activity.split(" ")).toEqual(expect.arrayContaining(["shrink-0", "whitespace-nowrap"]));
   });
 });
 
