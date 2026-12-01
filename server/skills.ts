@@ -27,7 +27,7 @@ import {
   githubSkillOriginSchema, prepareSkillFolder, skillFolderDigest, skillFolderRecordSchema, writeSkillFolder, type GitHubSkillOrigin, type SkillFolderFile,
 } from "./skill-folder.ts";
 import { LEARN_SOURCE_PREFIX } from "./skill-learn.ts";
-import { libraryDescriptionsAt, librarySkillFilePath, librarySkillsForBot, librarySkillsToOffer, type LibrarySkillListing } from "./skill-library.ts";
+import { libraryDescriptionsAt, librarySkillFilePath, librarySkillsForBot, librarySkillsToOffer, skillLibraryEvents, type LibrarySkillListing } from "./skill-library.ts";
 import { readManagedLinks, writeManagedLinks } from "./skill-link-registry.ts";
 import {
   directoryEntryState, entryExistsWithoutFollowing, formatKb, isSkillReferencePath, learnedSkillDirectoryMatches, publishReviewedRevision,
@@ -319,7 +319,7 @@ function removeOwnedNativeLink(
 
 function writeManifest(botId: string, manifest: SkillManifest): void {
   mkdirSync(skillStateDir(botId), { recursive: true, mode: 0o700 });
-  writeFileAtomic(manifestPath(botId), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
+  writeFileAtomic(manifestPath(botId), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 }); skillLibraryEvents.emit("invalidate", { kind: "manifest", botIds: [botId] }); // the router's index hears every manifest write
 }
 
 const NATIVE_SKILL_DIRS = [".claude/skills", ".agents/skills", ".grok/skills"];
@@ -1252,9 +1252,9 @@ export function undoSkillWrite(
   return { undone: true };
 }
 
-export function skillsSystemPrompt(botId: string, assignedLibrary?: readonly string[], startedAt?: number): string {
+export function skillsSystemPrompt(botId: string, assignedLibrary?: readonly string[], startedAt?: number, selected?: readonly string[]): string {
   syncSkillLinks(botId);
-  const enabled = resolveBotSkills(botId, assignedLibrary).filter((skill) => skill.enabled);
+  const chosen = selected && new Set(selected), enabled = resolveBotSkills(botId, assignedLibrary).filter((skill) => skill.enabled && (!chosen || chosen.has(skill.name)));
   if (!enabled.length) {
     loggedIndexOmissions.delete(botId);
     return "";
