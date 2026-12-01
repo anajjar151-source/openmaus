@@ -540,6 +540,25 @@ server**. The short path for each install method (npx, Docker, a service) is
 at the top of [docs/self-hosting.md](docs/self-hosting.md); a server from
 scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
 
+## Agent skills marketplace
+
+This repository ships an agent-agnostic plugin marketplace so coding agents can
+install skills for self-hosting OpenMausBot, its VM/desktop harness, and the
+official stdio MCP server (`openmausbot mcp`).
+
+Primary entry: [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)
+→ plugin [`plugins/openmausbot/`](plugins/openmausbot/). Clients that speak
+Claude Code's plugin CLI can install it with:
+
+```sh
+/plugin marketplace add milind-soni/OpenMausBot
+/plugin install openmausbot@openmausbot
+```
+
+Optional tool-specific installs use the same plugin (Claude Code /
+`.claude-plugin/`, Codex / `.codex-plugin/`); they are not required for the
+marketplace itself.
+
 ## License
 
 [Apache License 2.0](LICENSE) © 2026 Milind Soni and OpenMausBot contributors,
