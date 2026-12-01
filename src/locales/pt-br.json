@@ -12053,6 +12053,8 @@
   "higgsfield.notice": "Entre com a sua conta da Higgsfield. Não é preciso chave de API. Um bot que pode usar a Higgsfield pode iniciar gerações de imagens e vídeos que gastam créditos da sua conta, então escolha quais bots recebem esse acesso em Acesso dos bots.",
   "composioConnect.description": "A sua própria conta do Composio em uma única conexão MCP: os apps já autorizados lá, sem entrar em cada um de novo.",
   "composioConnect.notice": "Entre com o Composio. Uma conexão leva todos os apps autorizados na sua conta do Composio, então escolha quais bots podem alcançá-la em Acesso dos bots. Ela é separada dos Apps conectados: a chave própria do OpenMausBot para o Composio e os controles por app não valem aqui.",
+  "aimlapi.description": "Busca na web, leitura de páginas, análise de documentos, dados de SEO e de redes sociais, além de modelos de chat, imagem, vídeo, música, voz e embeddings, na sua própria conta da AI/ML API.",
+  "aimlapi.notice": "Entre com a sua conta da AI/ML API. Não é preciso chave de API. Consultar modelos e verificar a sua conta é grátis; chat, gerações, embeddings e execuções de ferramentas são cobrados na sua conta, então escolha quais bots recebem esse acesso em Acesso dos bots.",
   "imageGen.slot.needsHiggsfield": "Precisa da Higgsfield conectada: conecte abaixo.",
   "imageGen.higgsfield.connected": "Conectado à sua conta da Higgsfield",
   "imageGen.higgsfield.notConnected": "Não conectado, ou o login expirou",

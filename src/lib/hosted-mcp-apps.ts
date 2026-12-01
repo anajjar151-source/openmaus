@@ -1,4 +1,4 @@
-import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
+import { Blocks, Boxes, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartphone, type LucideIcon } from "lucide-react";
 
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
@@ -113,6 +113,16 @@ export const HOSTED_MCP_APPS = [
     description: "composioConnect.description",
     notice: "composioConnect.notice",
     keywords: "composio connect apps mcp oauth google sheets gmail slack github notion trello asana hubspot salesforce",
+  },
+  {
+    id: "aimlapi",
+    label: "AI/ML API",
+    url: "https://mcp.aimlapi.com/mcp",
+    // AI/ML API publishes no logo licence we have checked, so a neutral glyph stands in.
+    icon: { glyph: Boxes },
+    description: "aimlapi.description",
+    notice: "aimlapi.notice",
+    keywords: "aimlapi ai ml api models llm chat image video music speech transcription ocr embeddings web search crawl scrape markdown pdf documents seo social",
   },
 ] as const satisfies readonly HostedMcpApp[];
 
