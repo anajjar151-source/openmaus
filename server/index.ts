@@ -490,7 +490,7 @@ import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts"; import { serverTurnedOff } from "./drivers/agents-tool-groups.ts"; import { availableToolGroups, toolsOffPart } from "./tool-groups.ts"; import { agentsServerEnv, botDrivenConversation, COMPUTER_OFF_REFUSAL, computerPickRefusal, directTurnKind, handRoomSkills, roomSkillsRefusal, roomSkillsTurn, takeRoomSkills, type RoomSkillsClaim, type TurnKind } from "./agents-turn.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
 import { vpsComputerTools, vpsComputerTurn } from "./vps-computer-rpc.ts";
-import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex } from "./skill-library.ts";
+import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex, recoverLibrarySkillRename, skillsLibraryRoot } from "./skill-library.ts"; import { skillRenameRecoveryPending } from "./skill-rename-recovery.ts";
 import { runSkillsLibraryBootSweep } from "./skills-library-migration.ts";
 import { installedPlaybookInstructions } from "./installed-playbooks.ts";
 import type { PackageImportDeps } from "./package-import.ts";
@@ -2809,14 +2809,11 @@ for (const pending of startupCatalogs) {
 }
 const firstHourFresh = Boolean(CLOUD_PERSONAL) && store.needsSeed(); if (CLOUD_TEAM) store.newBotSharing = privateUntilShared; testedAi.seed({ defaultBot: !CLOUD_TEAM, ...(firstHourFresh ? { intro: (bot) => greetingMessage(bot, { name: cfg.profile?.name }, cfg.language) } : {}) }); moveFreeze.hold(() => { if (!CLOUD_TEAM) ensureDefaultBot(store, { dataDir: DATA_DIR }); }, () => {}); if (CLOUD_TEAM) readTeamRolesWith((email) => sessions.list().filter((session) => session.email?.toLowerCase() === email && session.teamRole).sort((a, b) => b.createdAt - a.createdAt)[0]?.teamRole ?? null); if (CLOUD_TEAM) void mausbotOwnChat.claimAll();
 hostedModels?.reconcile(store);
-if (skillsLibraryEnabled(cfg)) {
+if (skillsLibraryEnabled(cfg) || skillRenameRecoveryPending(skillsLibraryRoot())) {
   try {
-    const sweep = runSkillsLibraryBootSweep({
-      bots: store.bots,
-      patch: (botId, assignedSkills) => {
-        store.patchBot(botId, { assignedSkills });
-      },
-    });
+    const recovery = recoverLibrarySkillRename({ bots: store.bots, patchAssigned: (id, assignedSkills) => { store.patchBot(id, { assignedSkills }); } }); if ("error" in recovery) throw new Error(recovery.error); const sweep = skillsLibraryEnabled(cfg) ? runSkillsLibraryBootSweep({
+      bots: store.bots, patch: (botId, assignedSkills) => { store.patchBot(botId, { assignedSkills }); },
+    }) : { outcomes: [] };
     const applied = sweep.outcomes.filter((outcome) => outcome.outcome !== "skipped").length;
     if (sweep.outcomes.length) {
       console.log(`[skills-library] boot sweep: ${applied} skill(s) migrated or deduplicated, ${sweep.outcomes.length - applied} skipped`);
@@ -9246,7 +9243,7 @@ function undoSkillCard(botId: string, threadId: string, messageId: string): Undo
     return { claimed: true, state: "invalid", error: "Only a change that applied on its own can be undone here.", status: 409 };
   }
   if (request.botId !== botId || request.threadId !== threadId) return { claimed: true, state: "invalid", error: "this skill request belongs to a different bot", status: 403 };
-  const action = request.action; if (request.teammates) return teammateSkills.undo(botId, threadId, message, request); if (request.allBots) return allBotsSkills.undo(botId, threadId, message, request); if (isSkillSwitchAction(action)) return skillSwitch.undo(botId, threadId, message, { ...request, action });
+  const action = request.action; if (request.teammates) return teammateSkills.undo(botId, threadId, message, request); if (request.allBots) return allBotsSkills.undo(botId, threadId, message, request); if (isSkillSwitchAction(action)) return skillSwitch.undo(botId, threadId, message, { ...request, action }); if (action === "rename") return skillsHost.undoRename(botId, threadId, message, { ...request, action });
   if (request.shared) return skillsHost.undoReceipt(botId, threadId, message, { ...request, action, shared: request.shared });
   const undone = undoSkillWrite(botId, { stagedId: request.stagedId, name: request.name, action,
     ...(request.previous ? { previous: { skillMd: request.previous.preview, source: request.previous.source, references: request.previous.references ?? [] } } : {}),
@@ -11072,8 +11069,7 @@ function appendSkillRequestCard(args: {
   previous?: SkillRequestCardData["previous"];
   staged: {
     id: string;
-    action: "create" | "update";
-    name: string;
+    action: "create" | "update" | "rename"; name: string; from?: string;
     gist: string;
     source: string;
     files: Array<{ path: string; content: string }>;
@@ -11092,6 +11088,7 @@ function appendSkillRequestCard(args: {
     stagedId: args.staged.id,
     action: args.staged.action,
     name: args.staged.name,
+    ...(args.staged.from ? { from: args.staged.from } : {}),
     gist: args.staged.gist,
     source: args.staged.source,
     preview: args.staged.files.find((file) => file.path === "SKILL.md")?.content ?? "",
@@ -11110,8 +11107,10 @@ function appendSkillRequestCard(args: {
     card: {
       title: copy.title,
       subtitle: copy.subtitle,
-      options: args.applied ? [] : [args.staged.action === "create" ? "Enable" : "Update", "Deny"],
-      ...(args.applied ? { answered: "allow", autoApplied: true, title: `Skill "${args.staged.name}" ${args.staged.action === "create" ? "enabled" : "updated"}` } : {}),
+      options: args.applied ? [] : [args.staged.action === "create" ? "Enable" : args.staged.action === "rename" ? "Rename" : "Update", "Deny"],
+      ...(args.applied ? { answered: "allow", autoApplied: true,
+        title: args.staged.action === "rename" ? `Skill "${args.staged.from}" renamed to "${args.staged.name}"` : `Skill "${args.staged.name}" ${args.staged.action === "create" ? "enabled" : "updated"}`,
+      } : {}),
       requestId,
       tool: copy.tool,
       skillRequest: payload,
@@ -11119,7 +11118,7 @@ function appendSkillRequestCard(args: {
   });
   return {
     requestId,
-    summary: `${copy.title} ${args.staged.gist}`.trim(),
+    summary: args.staged.action === "rename" ? `Renamed skill "${args.staged.from}" to "${args.staged.name}".` : `${copy.title} ${args.staged.gist}`.trim(),
   };
 }
 
@@ -13380,6 +13379,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           return json(res, 403, { error: "source conversation does not belong to sender" });
         }
         if (received.action === "teammates") { const staged = teammateSkills.stage(from, fromThreadId, received, appliesDirectly(from.id, fromThreadId)); return json(res, staged.status, staged.body); } const everywhere = await allBotsSkills.stage(from, fromThreadId, received, () => appliesDirectly(from.id, fromThreadId), (asked) => importedSkillRequest(asked, fetch, callSignal, () => skillImportToken(gitAudience(fromThreadId))), () => internalCapabilityIsActive(internalCapability) && skillAuthoringEnabled(cfg), () => (CLOUD_TEAM ? actingPeople.requester(fromThreadId, internalCapability.generation) : null)); if (everywhere) return json(res, everywhere.status, everywhere.body); if (isSkillSwitchAction(received.action)) { const staged = skillSwitch.stage(from, fromThreadId, received.action, received, appliesDirectly(from.id, fromThreadId)); return json(res, staged.status, staged.body); }
+        if (received.action === "rename") { const renamed = skillsHost.harnessRename(from, fromThreadId, typeof received.skill_name === "string" ? received.skill_name.trim() : "", typeof received.new_name === "string" ? received.new_name.trim() : "", received.base_revision, appliesDirectly(from.id, fromThreadId)); return json(res, renamed[0], renamed[1]); }
         const body = await importedSkillRequest(received, fetch, callSignal, () => skillImportToken(gitAudience(fromThreadId))); if ("importError" in body) return json(res, 422, { error: body.importError }); if (!internalCapabilityIsActive(internalCapability)) return json(res, 401, { error: TURN_ENDED_REFUSAL }); if (!skillAuthoringEnabled(cfg)) return json(res, 403, { error: "skill authoring is not enabled in Settings" });
         const direct = appliesDirectly(from.id, fromThreadId);
         const persistence = skillProposalPersistence(from.id, fromThreadId, !direct);
